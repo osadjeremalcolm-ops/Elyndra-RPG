@@ -1,0 +1,1 @@
+Private source inventory covers B-000–B-164 and T-001–T-022; semantic reconciliation remains phase-owned. B01 implements controlled transaction, replay, RNG and clock fixture; Bible 123–124, 142, 148 and transfer 15–19 relevant. No full semantic acceptance. Original sources and detailed inventory retained privately.
