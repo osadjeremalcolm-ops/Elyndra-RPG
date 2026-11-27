@@ -1,0 +1,1 @@
+B.01 runtime, tests, backup utility and CONTINUE published; matching local Git blob fingerprints verified and six tests passed. B.01 remains open until consolidated recovery and remaining verification. Next B.02 schemas/canon only after gate. No live campaign or main merge.
