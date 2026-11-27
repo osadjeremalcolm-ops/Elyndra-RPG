@@ -3,9 +3,11 @@ import json, sqlite3, hashlib
 from engine.canon import CANON_VERSION, rank_name, SchemaError
 
 class Rejected(ValueError): pass
-SCHEMA=3
+SCHEMA=4
 RNG='sha256-counter-v1'
 RESOURCES={'resource.fixture_energy','resource.dp'}
+
+from engine.scheduler import validate_schedule, advance
 
 def validate_state(s):
     if type(s) is not dict or type(s.get('schema')) is not int or s['schema']!=SCHEMA or type(s.get('canon')) is not int or s['canon']!=CANON_VERSION or s.get('rng')!=RNG:
@@ -20,6 +22,7 @@ def validate_state(s):
         for discipline,rank in a['ranks'].items():
             try: rank_name(discipline,rank)
             except SchemaError as exc: raise Rejected('invalid rank') from exc
+    validate_schedule(s, Rejected)
     return s
 
 def balance(s,actor,resource):
@@ -49,7 +52,7 @@ def connect(path):
 
 def create(db,campaign,seed=1):
     if type(campaign) is not str or not campaign: raise Rejected('invalid campaign')
-    s=validate_state(dict(schema=SCHEMA,canon=CANON_VERSION,rng=RNG,revision=0,clock=0,seed=seed,draws=0,actors={'fixture':{'kind':'fixture','resources':{'resource.fixture_energy':10},'ranks':{}},'divine_a':{'kind':'actor.divine','resources':{'resource.dp':10},'ranks':{}},'divine_b':{'kind':'actor.divine','resources':{'resource.dp':0},'ranks':{}}}))
+    s=validate_state(dict(schema=SCHEMA,canon=CANON_VERSION,rng=RNG,revision=0,clock=0,events=[],seed=seed,draws=0,actors={'fixture':{'kind':'fixture','resources':{'resource.fixture_energy':10},'ranks':{}},'divine_a':{'kind':'actor.divine','resources':{'resource.dp':10},'ranks':{}},'divine_b':{'kind':'actor.divine','resources':{'resource.dp':0},'ranks':{}}}))
     db.execute('INSERT INTO campaigns VALUES (?,?)',(campaign,json.dumps(s)))
 
 def load(db,campaign):
@@ -68,6 +71,9 @@ def resolve_action(s, request):
     if action=='fixture_dp_transfer' and actor=='divine_a':
         transfer(s,actor,'divine_b','resource.dp',3)
         return dict(dp_delta={actor:-3,'divine_b':3})
+    if action=='fixture_schedule' and actor=='fixture':
+        s['events'].append(dict(id=request['id'],due=s['clock']+10,actor=actor,kind='fixture_recovery'))
+        return dict(scheduled=request['id'])
     raise Rejected('infeasible')
 
 def replay_result(raw, request, state):
@@ -92,8 +98,9 @@ def execute(db,request):
             db.commit(); return result
         if s['revision']!=request['revision']: raise Rejected('revision conflict')
         delta=resolve_action(s,request)
-        s['clock']+=5; s['revision']+=1
-        result=dict(campaign=c,id=r,revision=s['revision'],elapsed=5,**delta)
+        events=advance(s,5,Rejected)
+        s['revision']+=1
+        result=dict(campaign=c,id=r,revision=s['revision'],elapsed=5,events=events,**delta)
         validate_state(s)
         db.execute('UPDATE campaigns SET state=? WHERE id=?',(json.dumps(s),c))
         db.execute('INSERT INTO journal VALUES (?,?,?,?)',(c,r,payload,json.dumps(result)))
