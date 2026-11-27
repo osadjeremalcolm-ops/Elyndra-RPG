@@ -6,7 +6,7 @@ class RuntimeTests(unittest.TestCase):
  def tearDown(self): self.db.close(); self.tmp.cleanup()
  def req(self,**kw): return dict(dict(campaign='a',id='1',revision=0,actor='fixture',action='fixture_effort'),**kw)
  def test_execute(self):
-    r=execute(self.db,self.req()); self.assertTrue(1<=r['roll']<=20); self.assertEqual(load(self.db,'a')['actors']['fixture']['energy'],7); self.assertEqual(load(self.db,'a')['clock'],5)
+    r=execute(self.db,self.req()); self.assertTrue(1<=r['roll']<=20); self.assertEqual(balance(load(self.db,'a'),'fixture','resource.fixture_energy'),7); self.assertEqual(load(self.db,'a')['clock'],5)
  def test_replay_restore(self):
     r=execute(self.db,self.req()); self.db.close(); self.db=connect(self.path); self.assertEqual(execute(self.db,self.req()),r); self.assertEqual(load(self.db,'a')['revision'],1)
  def test_conflict(self):
@@ -20,21 +20,30 @@ class RuntimeTests(unittest.TestCase):
     self.db.execute("CREATE TRIGGER fail BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
     before=load(self.db,'a'); self.assertRaises(sqlite3.IntegrityError,execute,self.db,self.req()); self.assertEqual(load(self.db,'a'),before)
  def test_invalid_state(self):
-    for key,value in [('schema',1),('canon',999),('draws',-1),('clock',True)]:
+    for key,value in [('schema',1),('schema',2),('canon',999),('draws',-1),('clock',True),('rng','other')]:
         with self.subTest(key=key):
-            state=load(self.db,'a'); bad=dict(state,**{key:value})
-            raw=json.dumps(bad)
+            state=load(self.db,'a'); raw=json.dumps(dict(state,**{key:value}))
             self.db.execute('UPDATE campaigns SET state=? WHERE id=?',(raw,'a'))
             self.assertRaises(Rejected,execute,self.db,self.req())
             self.assertEqual(self.db.execute('SELECT state FROM campaigns WHERE id=?',('a',)).fetchone()[0],raw)
             self.assertEqual(self.db.execute('SELECT count(*) FROM journal').fetchone()[0],0)
             self.db.execute('UPDATE campaigns SET state=? WHERE id=?',(json.dumps(state),'a'))
  def test_invalid_actor(self):
-    for actor in [{'energy':-1,'ranks':{}},{'energy':10,'ranks':{'soul':0}},{'energy':10,'ranks':{'arcane':True}}]:
-        state=load(self.db,'a'); state['actors']['fixture']=actor
+    for resources,ranks in [({'resource.fixture_energy':-1},{}),({}, {'soul':0}),({}, {'arcane':True}),({'resource.dp':1},{}),({'unknown':1},{})]:
+        state=load(self.db,'a'); state['actors']['fixture']=dict(kind='fixture',resources=resources,ranks=ranks)
         self.assertRaises(Rejected,validate_state,state)
  def test_valid_distinct_ranks(self):
-    state=load(self.db,'a')
-    state['actors']['fixture']['ranks']={'arcane':0,'soul':1,'ascension':0}
-    self.assertEqual(validate_state(state),state)
+    state=load(self.db,'a'); state['actors']['fixture']['ranks']={'arcane':0,'soul':1,'ascension':0}; self.assertEqual(validate_state(state),state)
+ def test_dp_conservation(self):
+    req=self.req(actor='divine_a',action='fixture_dp_transfer'); r=execute(self.db,req); self.assertEqual(execute(self.db,req),r)
+    s=load(self.db,'a'); self.assertEqual([balance(s,a,'resource.dp') for a in ('divine_a','divine_b')],[7,3]); self.assertEqual(s['draws'],0)
+ def test_dp_insufficient(self):
+    for i in range(3): execute(self.db,self.req(id=str(i),revision=i,actor='divine_a',action='fixture_dp_transfer'))
+    before=load(self.db,'a'); self.assertRaises(Rejected,execute,self.db,self.req(id='4',revision=3,actor='divine_a',action='fixture_dp_transfer')); self.assertEqual(load(self.db,'a'),before)
+ def test_dp_rollback(self):
+    self.db.execute("CREATE TRIGGER fail BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+    before=load(self.db,'a'); self.assertRaises(sqlite3.IntegrityError,execute,self.db,self.req(actor='divine_a',action='fixture_dp_transfer')); self.assertEqual(load(self.db,'a'),before)
+ def test_rng_resume(self):
+    execute(self.db,self.req()); execute(self.db,self.req(campaign='b')); self.db.close(); self.db=connect(self.path)
+    a=execute(self.db,self.req(id='2',revision=1)); b=execute(self.db,self.req(campaign='b',id='2',revision=1)); self.assertEqual(a['roll'],b['roll']); self.assertEqual(load(self.db,'a')['draws'],2)
 if __name__=='__main__': unittest.main()
