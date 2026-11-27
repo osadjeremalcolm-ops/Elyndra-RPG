@@ -1,4 +1,6 @@
 """Shared clock and deterministic pending event queue. Fixture effects only."""
+PRIORITY={'fixture_recovery':30}
+
 def validate_schedule(s, reject):
     events=s.get('events')
     if type(events) is not list: raise reject('invalid schedule')
@@ -12,7 +14,7 @@ def advance(s, elapsed, reject):
     if type(elapsed) is not int or elapsed<0: raise reject('invalid elapsed time')
     target=s['clock']+elapsed
     completed=[]
-    for e in sorted(s['events'],key=lambda e:(e['due'],e['id'])):
+    for e in sorted(s['events'],key=lambda e:(e['due'],PRIORITY[e['kind']],e['id'])):
         if e['due']>target: break
         s['clock']=e['due']
         resources=s['actors'][e['actor']]['resources']
