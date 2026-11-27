@@ -1,0 +1,1 @@
+Direct Git DNS failure; full Git history recovery and independent external retention unverified. Semantic source reconciliation, schema validation, CLI, concurrent requests and durable chat execution pending.
