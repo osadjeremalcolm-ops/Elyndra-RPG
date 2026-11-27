@@ -20,7 +20,7 @@ class RuntimeTests(unittest.TestCase):
     self.db.execute("CREATE TRIGGER fail BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
     before=load(self.db,'a'); self.assertRaises(sqlite3.IntegrityError,execute,self.db,self.req()); self.assertEqual(load(self.db,'a'),before)
  def test_invalid_state(self):
-    for key,value in [('schema',1),('schema',2),('schema',3),('schema',4),('canon',999),('draws',-1),('clock',True),('rng','other')]:
+    for key,value in [('schema',1),('schema',2),('schema',3),('schema',4),('schema',5),('schema',6),('canon',999),('draws',-1),('clock',True),('rng','other')]:
         with self.subTest(key=key):
             state=load(self.db,'a'); raw=json.dumps(dict(state,**{key:value}))
             self.db.execute('UPDATE campaigns SET state=? WHERE id=?',(raw,'a'))
@@ -30,7 +30,7 @@ class RuntimeTests(unittest.TestCase):
             self.db.execute('UPDATE campaigns SET state=? WHERE id=?',(json.dumps(state),'a'))
  def test_invalid_actor(self):
     for resources,ranks in [({'resource.fixture_energy':-1},{}),({}, {'soul':0}),({}, {'arcane':True}),({'resource.dp':1},{}),({'unknown':1},{})]:
-        state=load(self.db,'a'); state['actors']['fixture']=dict(kind='fixture',resources=resources,ranks=ranks)
+        state=load(self.db,'a'); state['actors']['fixture'].update(resources=resources,ranks=ranks)
         self.assertRaises(Rejected,validate_state,state)
  def test_valid_distinct_ranks(self):
     state=load(self.db,'a'); state['actors']['fixture']['ranks']={'arcane':0,'soul':1,'ascension':0}; self.assertEqual(validate_state(state),state)
@@ -95,7 +95,22 @@ class RuntimeTests(unittest.TestCase):
  def test_chat_projection(self):
     from engine.chat import dispatch
     r=dispatch(self.db,{'kind':'known_information'},'a','fixture')
-    self.assertEqual(set(r['actor']),{'id','resources','ranks'})
+    self.assertEqual(set(r['actor']),{'id','resources','ranks','name','health','knowledge'})
     self.assertNotIn('seed',r)
     self.assertNotIn('actors',r)
+ def test_character_knowledge(self):
+    execute(self.db,self.req(action='fixture_observe'))
+    s=load(self.db,'a')
+    self.assertEqual(s['actors']['fixture']['knowledge'],[dict(fact='fixture.observation',source='fixture',clock=0)])
+    self.assertIsNone(s['actors']['fixture']['intent'])
+    self.assertEqual(s['actors']['divine_a']['intent'],'fixture_observe')
+ def test_relationship_replay(self):
+    req=self.req(action='fixture_greet')
+    r=execute(self.db,req)
+    self.assertEqual(execute(self.db,req),r)
+    self.assertEqual(load(self.db,'a')['actors']['fixture']['relationships']['divine_a'],1)
+ def test_npc_schedule(self):
+    r=execute(self.db,self.req())
+    self.assertEqual(len(r['agency']),2)
+    self.assertEqual(load(self.db,'a')['actors']['divine_a']['next_action'],10)
 if __name__=='__main__': unittest.main()
