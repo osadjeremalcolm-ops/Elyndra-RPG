@@ -3,12 +3,12 @@ import json, sqlite3, hashlib
 from engine.canon import CANON_VERSION, rank_name, SchemaError
 
 class Rejected(ValueError): pass
-SCHEMA=6
+SCHEMA=7
 RNG='sha256-counter-v1'
 RESOURCES={'resource.fixture_energy','resource.dp'}
 
 from engine.scheduler import validate_schedule, advance
-from engine.character import character, validate_character, autonomous_step
+from engine.character import character, validate_character, autonomous_step, resolve_character_action
 
 def validate_state(s):
     if type(s) is not dict or type(s.get('schema')) is not int or s['schema']!=SCHEMA or type(s.get('canon')) is not int or s['canon']!=CANON_VERSION or s.get('rng')!=RNG:
@@ -17,7 +17,7 @@ def validate_state(s):
         if type(s.get(k)) is not int or (k!='seed' and s[k]<0): raise Rejected('invalid counter')
     if type(s.get('actors')) is not dict: raise Rejected('invalid actors')
     for aid,a in s['actors'].items():
-        if type(aid) is not str or not aid or type(a) is not dict or set(a)!={'kind','resources','ranks','identity','health','knowledge','relationships','intent'} or a['kind'] not in ('fixture','actor.divine') or type(a['resources']) is not dict or type(a['ranks']) is not dict: raise Rejected('invalid actor')
+        if type(aid) is not str or not aid or type(a) is not dict or set(a)!={'kind','resources','ranks','identity','health','knowledge','relationships','intent','personality','motivation','next_action'} or a['kind'] not in ('fixture','actor.divine') or type(a['resources']) is not dict or type(a['ranks']) is not dict: raise Rejected('invalid actor')
         validate_character(a,aid,s['actors'],Rejected)
         for resource,balance in a['resources'].items():
             if resource not in RESOURCES or type(balance) is not int or balance<0 or (resource=='resource.dp' and a['kind']!='actor.divine'): raise Rejected('invalid resource')
@@ -92,10 +92,8 @@ def load(db,campaign):
 def resolve_action(s, request):
     actor=request['actor']; action=request['action']
     if actor not in s['actors'] or s['actors'][actor]['health']['current']==0: raise Rejected('incapacitated or unknown actor')
-    if action=='fixture_observe' and actor=='fixture':
-        a=s['actors'][actor]
-        if 'fixture.observation' not in a['knowledge']: a['knowledge'].append('fixture.observation')
-        return dict(observation='fixture.observation')
+    if action in ('fixture_observe','fixture_rest','fixture_greet'):
+        return resolve_character_action(s,actor,action,Rejected)
     if action=='fixture_effort':
         resource='resource.fixture_energy'; b=balance(s,actor,resource)
         if b<3: raise Rejected('insufficient resource')
@@ -133,9 +131,9 @@ def execute(db,request):
         if s['revision']!=request['revision']: raise Rejected('revision conflict')
         delta=resolve_action(s,request)
         events=advance(s,5,Rejected)
-        autonomous_step(s)
+        agency=autonomous_step(s,Rejected)
         s['revision']+=1
-        result=dict(campaign=c,id=r,revision=s['revision'],elapsed=5,events=events,**delta)
+        result=dict(campaign=c,id=r,revision=s['revision'],elapsed=5,events=events,agency=agency,**delta)
         state_hash=digest({k:v for k,v in s.items() if k!='journal_head'})
         previous=s['journal_head']
         envelope=dict(result=result,previous=previous,state_hash=state_hash,hash=digest([previous,request,result,state_hash]))
