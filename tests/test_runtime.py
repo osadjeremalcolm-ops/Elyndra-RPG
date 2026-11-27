@@ -19,4 +19,22 @@ class RuntimeTests(unittest.TestCase):
  def test_rollback(self):
     self.db.execute("CREATE TRIGGER fail BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
     before=load(self.db,'a'); self.assertRaises(sqlite3.IntegrityError,execute,self.db,self.req()); self.assertEqual(load(self.db,'a'),before)
+ def test_invalid_state(self):
+    for key,value in [('schema',1),('canon',999),('draws',-1),('clock',True)]:
+        with self.subTest(key=key):
+            state=load(self.db,'a'); bad=dict(state,**{key:value})
+            raw=json.dumps(bad)
+            self.db.execute('UPDATE campaigns SET state=? WHERE id=?',(raw,'a'))
+            self.assertRaises(Rejected,execute,self.db,self.req())
+            self.assertEqual(self.db.execute('SELECT state FROM campaigns WHERE id=?',('a',)).fetchone()[0],raw)
+            self.assertEqual(self.db.execute('SELECT count(*) FROM journal').fetchone()[0],0)
+            self.db.execute('UPDATE campaigns SET state=? WHERE id=?',(json.dumps(state),'a'))
+ def test_invalid_actor(self):
+    for actor in [{'energy':-1,'ranks':{}},{'energy':10,'ranks':{'soul':0}},{'energy':10,'ranks':{'arcane':True}}]:
+        state=load(self.db,'a'); state['actors']['fixture']=actor
+        self.assertRaises(Rejected,validate_state,state)
+ def test_valid_distinct_ranks(self):
+    state=load(self.db,'a')
+    state['actors']['fixture']['ranks']={'arcane':0,'soul':1,'ascension':0}
+    self.assertEqual(validate_state(state),state)
 if __name__=='__main__': unittest.main()
