@@ -1,1 +1,1 @@
-Prior local evidence withdrawn. Candidate suite contains 18 test methods including scheduler restore, scheduler rollback and chat dispatch. No GitHub execution verified. Tests are controlled fixtures, not independent trajectories.
+24 runtime test methods authored; no GitHub execution verified. Controlled fixtures only. Previous local evidence withdrawn.
