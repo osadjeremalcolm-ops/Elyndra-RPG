@@ -1,36 +1,56 @@
-"""Disposable runtime vertical slice; not calibrated gameplay."""
-import json, sqlite3, hashlib, random
-
+"""Candidate runtime; fixture actions are not calibrated gameplay."""
+import json, sqlite3, hashlib
 from engine.canon import CANON_VERSION, rank_name, SchemaError
 
 class Rejected(ValueError): pass
+SCHEMA=3
+RNG='sha256-counter-v1'
+RESOURCES={'resource.fixture_energy','resource.dp'}
 
 def validate_state(s):
-    if type(s) is not dict or s.get('schema') != 2 or type(s.get('schema')) is not int or s.get('canon') != CANON_VERSION or type(s.get('canon')) is not int:
+    if type(s) is not dict or type(s.get('schema')) is not int or s['schema']!=SCHEMA or type(s.get('canon')) is not int or s['canon']!=CANON_VERSION or s.get('rng')!=RNG:
         raise Rejected('incompatible state version')
     for k in ('revision','clock','draws','seed'):
-        if type(s.get(k)) is not int or (k != 'seed' and s[k] < 0):
-            raise Rejected('invalid state counter')
-    if type(s.get('actors')) is not dict:
-        raise Rejected('invalid actors')
+        if type(s.get(k)) is not int or (k!='seed' and s[k]<0): raise Rejected('invalid counter')
+    if type(s.get('actors')) is not dict: raise Rejected('invalid actors')
     for aid,a in s['actors'].items():
-        if not aid or type(a) is not dict or type(a.get('energy')) is not int or a['energy'] < 0 or type(a.get('ranks')) is not dict:
-            raise Rejected('invalid actor')
+        if type(aid) is not str or not aid or type(a) is not dict or set(a)!={'kind','resources','ranks'} or a['kind'] not in ('fixture','actor.divine') or type(a['resources']) is not dict or type(a['ranks']) is not dict: raise Rejected('invalid actor')
+        for resource,balance in a['resources'].items():
+            if resource not in RESOURCES or type(balance) is not int or balance<0 or (resource=='resource.dp' and a['kind']!='actor.divine'): raise Rejected('invalid resource')
         for discipline,rank in a['ranks'].items():
             try: rank_name(discipline,rank)
-            except SchemaError as exc: raise Rejected('invalid actor rank') from exc
+            except SchemaError as exc: raise Rejected('invalid rank') from exc
     return s
 
+def balance(s,actor,resource):
+    try: return s['actors'][actor]['resources'][resource]
+    except KeyError as exc: raise Rejected('unknown resource owner') from exc
+
+def transfer(s,source,target,resource,amount):
+    if source==target or type(amount) is not int or amount<=0: raise Rejected('invalid transfer')
+    x,y=balance(s,source,resource),balance(s,target,resource)
+    if x<amount: raise Rejected('insufficient resource')
+    s['actors'][source]['resources'][resource]=x-amount
+    s['actors'][target]['resources'][resource]=y+amount
+
+def draw(s,sides):
+    if type(sides) is not int or not 1<=sides<=2**256: raise Rejected('invalid die')
+    limit=2**256-(2**256%sides)
+    while True:
+        n=int.from_bytes(hashlib.sha256(f"{RNG}:{s['seed']}:{s['draws']}".encode()).digest(),'big')
+        s['draws']+=1
+        if n<limit: return n%sides+1
 
 def connect(path):
-    db=sqlite3.connect(path, isolation_level=None)
+    db=sqlite3.connect(path,isolation_level=None)
     db.execute('CREATE TABLE IF NOT EXISTS campaigns (id TEXT PRIMARY KEY, state TEXT NOT NULL)')
     db.execute('CREATE TABLE IF NOT EXISTS journal (campaign TEXT, request TEXT, payload TEXT, result TEXT, PRIMARY KEY(campaign,request))')
     return db
 
-def create(db, campaign, seed=1):
-    state=validate_state(dict(schema=2,canon=CANON_VERSION,revision=0,clock=0,seed=seed,draws=0,actors={'fixture':{'energy':10,'ranks':{}}}))
-    db.execute('INSERT INTO campaigns VALUES (?,?)',(campaign,json.dumps(state)))
+def create(db,campaign,seed=1):
+    if type(campaign) is not str or not campaign: raise Rejected('invalid campaign')
+    s=validate_state(dict(schema=SCHEMA,canon=CANON_VERSION,rng=RNG,revision=0,clock=0,seed=seed,draws=0,actors={'fixture':{'kind':'fixture','resources':{'resource.fixture_energy':10},'ranks':{}},'divine_a':{'kind':'actor.divine','resources':{'resource.dp':10},'ranks':{}},'divine_b':{'kind':'actor.divine','resources':{'resource.dp':0},'ranks':{}}}))
+    db.execute('INSERT INTO campaigns VALUES (?,?)',(campaign,json.dumps(s)))
 
 def load(db,campaign):
     row=db.execute('SELECT state FROM campaigns WHERE id=?',(campaign,)).fetchone()
@@ -38,9 +58,9 @@ def load(db,campaign):
     try: return validate_state(json.loads(row[0]))
     except json.JSONDecodeError as exc: raise Rejected('invalid state encoding') from exc
 
-def execute(db, request):
+def execute(db,request):
     keys={'campaign','id','revision','actor','action'}
-    if set(request)!=keys or any(type(request[k]) is not str or not request[k] for k in keys-{'revision'}) or type(request['revision']) is not int: raise Rejected('invalid request')
+    if type(request) is not dict or set(request)!=keys or any(type(request[k]) is not str or not request[k] for k in keys-{'revision'}) or type(request['revision']) is not int or request['revision']<0: raise Rejected('invalid request')
     payload=json.dumps(request,sort_keys=True,separators=(',',':'))
     c,r=request['campaign'],request['id']
     db.execute('BEGIN IMMEDIATE')
@@ -51,13 +71,18 @@ def execute(db, request):
             if old[0]!=payload: raise Rejected('request ID conflict')
             db.commit(); return json.loads(old[1])
         if s['revision']!=request['revision']: raise Rejected('revision conflict')
-        a=s['actors'].get(request['actor'])
-        if request['action']!='fixture_effort' or a is None or a['energy']<3: raise Rejected('infeasible')
-        # Counter-based deterministic fixture RNG, versioned by schema.
-        seed=int.from_bytes(hashlib.sha256(f"{s['seed']}:{s['draws']}".encode()).digest(),'big')
-        roll=random.Random(seed).randint(1,20)
-        s['draws']+=1; a['energy']-=3; s['clock']+=5; s['revision']+=1
-        result=dict(campaign=c,id=r,revision=s['revision'],roll=roll,success=roll>=10,energy_delta=-3,elapsed=5)
+        actor=request['actor']; action=request['action']
+        if action=='fixture_effort':
+            resource='resource.fixture_energy'; b=balance(s,actor,resource)
+            if b<3: raise Rejected('insufficient resource')
+            roll=draw(s,20); s['actors'][actor]['resources'][resource]=b-3
+            delta=dict(roll=roll,success=roll>=10,energy_delta=-3)
+        elif action=='fixture_dp_transfer' and actor=='divine_a':
+            transfer(s,actor,'divine_b','resource.dp',3)
+            delta=dict(dp_delta={actor:-3,'divine_b':3})
+        else: raise Rejected('infeasible')
+        s['clock']+=5; s['revision']+=1
+        result=dict(campaign=c,id=r,revision=s['revision'],elapsed=5,**delta)
         validate_state(s)
         db.execute('UPDATE campaigns SET state=? WHERE id=?',(json.dumps(s),c))
         db.execute('INSERT INTO journal VALUES (?,?,?,?)',(c,r,payload,json.dumps(result)))
