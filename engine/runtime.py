@@ -58,6 +58,25 @@ def load(db,campaign):
     try: return validate_state(json.loads(row[0]))
     except json.JSONDecodeError as exc: raise Rejected('invalid state encoding') from exc
 
+def resolve_action(s, request):
+    actor=request['actor']; action=request['action']
+    if action=='fixture_effort':
+        resource='resource.fixture_energy'; b=balance(s,actor,resource)
+        if b<3: raise Rejected('insufficient resource')
+        roll=draw(s,20); s['actors'][actor]['resources'][resource]=b-3
+        return dict(roll=roll,success=roll>=10,energy_delta=-3)
+    if action=='fixture_dp_transfer' and actor=='divine_a':
+        transfer(s,actor,'divine_b','resource.dp',3)
+        return dict(dp_delta={actor:-3,'divine_b':3})
+    raise Rejected('infeasible')
+
+def replay_result(raw, request, state):
+    try: result=json.loads(raw)
+    except (ValueError,TypeError) as exc: raise Rejected('invalid journal result') from exc
+    if type(result) is not dict or result.get('campaign')!=request['campaign'] or result.get('id')!=request['id'] or type(result.get('revision')) is not int or result['revision']!=request['revision']+1 or result['revision']>state['revision']:
+        raise Rejected('invalid journal result')
+    return result
+
 def execute(db,request):
     keys={'campaign','id','revision','actor','action'}
     if type(request) is not dict or set(request)!=keys or any(type(request[k]) is not str or not request[k] for k in keys-{'revision'}) or type(request['revision']) is not int or request['revision']<0: raise Rejected('invalid request')
@@ -69,18 +88,10 @@ def execute(db,request):
         old=db.execute('SELECT payload,result FROM journal WHERE campaign=? AND request=?',(c,r)).fetchone()
         if old:
             if old[0]!=payload: raise Rejected('request ID conflict')
-            db.commit(); return json.loads(old[1])
+            result=replay_result(old[1],request,s)
+            db.commit(); return result
         if s['revision']!=request['revision']: raise Rejected('revision conflict')
-        actor=request['actor']; action=request['action']
-        if action=='fixture_effort':
-            resource='resource.fixture_energy'; b=balance(s,actor,resource)
-            if b<3: raise Rejected('insufficient resource')
-            roll=draw(s,20); s['actors'][actor]['resources'][resource]=b-3
-            delta=dict(roll=roll,success=roll>=10,energy_delta=-3)
-        elif action=='fixture_dp_transfer' and actor=='divine_a':
-            transfer(s,actor,'divine_b','resource.dp',3)
-            delta=dict(dp_delta={actor:-3,'divine_b':3})
-        else: raise Rejected('infeasible')
+        delta=resolve_action(s,request)
         s['clock']+=5; s['revision']+=1
         result=dict(campaign=c,id=r,revision=s['revision'],elapsed=5,**delta)
         validate_state(s)
