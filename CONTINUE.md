@@ -1,0 +1,1 @@
+Read Kingdom instructions, original sources and docs/development/CURRENT_CHECKPOINT.md. Verify latest repository revision and recovery archive before changes. Resume next unfinished package, preserve prior revisions, test actual engine, record evidence and produce verified downloadable backup every package and chat handoff. No public saves or migration without approval.
