@@ -1,6 +1,8 @@
 """Trusted host adapter; no natural language mechanical inference."""
 from engine.runtime import execute, load, verify_journal, Rejected
 
+from engine.character import own_view
+
 def dispatch(db, turn, campaign, actor):
     if type(turn) is not dict: raise Rejected('invalid turn')
     kind=turn.get('kind')
@@ -14,7 +16,7 @@ def dispatch(db, turn, campaign, actor):
         finally:
             db.rollback()
         if actor not in s['actors']: raise Rejected('unknown actor')
-        return dict(kind=kind,revision=s['revision'],clock=s['clock'],actor={'id':actor,'resources':dict(s['actors'][actor]['resources']),'ranks':dict(s['actors'][actor]['ranks'])})
+        return dict(kind=kind,revision=s['revision'],clock=s['clock'],actor=own_view(s['actors'][actor],actor))
     if kind=='mechanical' and set(turn)=={'kind','id','revision','action'}:
         return execute(db,dict(campaign=campaign,actor=actor,id=turn['id'],revision=turn['revision'],action=turn['action']))
     raise Rejected('invalid turn contract')
