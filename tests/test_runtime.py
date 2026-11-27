@@ -46,4 +46,16 @@ class RuntimeTests(unittest.TestCase):
  def test_rng_resume(self):
     execute(self.db,self.req()); execute(self.db,self.req(campaign='b')); self.db.close(); self.db=connect(self.path)
     a=execute(self.db,self.req(id='2',revision=1)); b=execute(self.db,self.req(campaign='b',id='2',revision=1)); self.assertEqual(a['roll'],b['roll']); self.assertEqual(load(self.db,'a')['draws'],2)
+ def test_corrupt_replay(self):
+    execute(self.db,self.req())
+    before=load(self.db,'a')
+    self.db.execute("UPDATE journal SET result='{}' WHERE campaign='a'")
+    self.assertRaises(Rejected,execute,self.db,self.req())
+    self.assertEqual(load(self.db,'a'),before)
+ def test_replay_after_later_action(self):
+    first=execute(self.db,self.req())
+    execute(self.db,self.req(id='2',revision=1))
+    before=load(self.db,'a')
+    self.assertEqual(execute(self.db,self.req()),first)
+    self.assertEqual(load(self.db,'a'),before)
 if __name__=='__main__': unittest.main()
