@@ -1,1 +1,1 @@
-Previous local test claims are withdrawn as acceptance evidence at user direction. B01–B03 require verified GitHub execution against exact repository source. No GitHub test result verified yet.
+Prior local evidence withdrawn. Candidate suite contains 18 test methods including scheduler restore, scheduler rollback and chat dispatch. No GitHub execution verified. Tests are controlled fixtures, not independent trajectories.
