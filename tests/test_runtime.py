@@ -20,7 +20,7 @@ class RuntimeTests(unittest.TestCase):
     self.db.execute("CREATE TRIGGER fail BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
     before=load(self.db,'a'); self.assertRaises(sqlite3.IntegrityError,execute,self.db,self.req()); self.assertEqual(load(self.db,'a'),before)
  def test_invalid_state(self):
-    for key,value in [('schema',1),('schema',2),('canon',999),('draws',-1),('clock',True),('rng','other')]:
+    for key,value in [('schema',1),('schema',2),('schema',3),('canon',999),('draws',-1),('clock',True),('rng','other')]:
         with self.subTest(key=key):
             state=load(self.db,'a'); raw=json.dumps(dict(state,**{key:value}))
             self.db.execute('UPDATE campaigns SET state=? WHERE id=?',(raw,'a'))
@@ -58,4 +58,29 @@ class RuntimeTests(unittest.TestCase):
     before=load(self.db,'a')
     self.assertEqual(execute(self.db,self.req()),first)
     self.assertEqual(load(self.db,'a'),before)
+ def test_scheduler_restore(self):
+    r=execute(self.db,self.req(action='fixture_schedule'))
+    self.assertEqual(r['events'],[])
+    self.db.close(); self.db=connect(self.path)
+    r=execute(self.db,self.req(id='2',revision=1))
+    self.assertEqual(r['events'][0]['id'],'1')
+    self.assertEqual(balance(load(self.db,'a'),'fixture','resource.fixture_energy'),8)
+    self.assertEqual(load(self.db,'a')['events'],[])
+    self.assertEqual(execute(self.db,self.req(id='2',revision=1)),r)
+ def test_scheduler_rollback(self):
+    execute(self.db,self.req(action='fixture_schedule'))
+    before=load(self.db,'a')
+    self.db.execute("CREATE TRIGGER fail BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+    self.assertRaises(sqlite3.IntegrityError,execute,self.db,self.req(id='2',revision=1))
+    self.assertEqual(load(self.db,'a'),before)
+ def test_chat_dispatch(self):
+    from engine.chat import dispatch
+    before=load(self.db,'a')
+    dispatch(self.db,{'kind':'narrative'},'a','fixture')
+    dispatch(self.db,{'kind':'known_information'},'a','fixture')
+    self.assertEqual(load(self.db,'a'),before)
+    turn=dict(kind='mechanical',id='1',revision=0,action='fixture_effort')
+    r=dispatch(self.db,turn,'a','fixture')
+    self.assertEqual(dispatch(self.db,turn,'a','fixture'),r)
+    self.assertEqual(dispatch(self.db,{'kind':'checkpoint'},'a','fixture')['revision'],1)
 if __name__=='__main__': unittest.main()
