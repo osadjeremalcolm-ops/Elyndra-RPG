@@ -1,1 +1,2 @@
 Read Kingdom instructions, original sources and docs/development/CURRENT_CHECKPOINT.md. Verify latest repository revision and recovery archive before changes. Resume next unfinished package, preserve prior revisions, test actual engine, record evidence and produce verified downloadable backup every package and chat handoff. No public saves or migration without approval.
+Read docs/design/A10_DIVINE_EXPANSION.md alongside A07–A09; nine disciplines and patron systems now in scope. B02 must include divine identifiers and compatibility checks.
